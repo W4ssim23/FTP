@@ -6,14 +6,14 @@ SRC_DIR = src
 BIN_DIR = bin
 
 SERVER_SRC = $(SRC_DIR)/servmng.c $(SRC_DIR)/server.c $(SRC_DIR)/worker.c $(SRC_DIR)/utils.c $(SRC_DIR)/csapp.c
-CLIENT_SRC = $(SRC_DIR)/client.c $(SRC_DIR)/csapp.c
+CLIENT_SRC = $(SRC_DIR)/clientmng.c $(SRC_DIR)/client.c $(SRC_DIR)/csapp.c
 
 SERVER_BIN = $(BIN_DIR)/server
 CLIENT_BIN = $(BIN_DIR)/client
 
 
 ifndef SERVER_PORT
-SERVER_PORT = 8080
+SERVER_PORT = 2121
 endif
 
 .PHONY: all clean run

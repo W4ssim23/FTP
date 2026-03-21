@@ -1,5 +1,5 @@
 #include "csapp.h"
-#include "config.h"
+#include "global.h"
 #include "utils.h"
 #include "worker.h"
 

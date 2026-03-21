@@ -4,7 +4,7 @@
 
 #include "csapp.h"
 #include "utils.h"
-#include "config.h"
+#include "global.h"
 #include "worker.h"
 #include "server.h"
 
