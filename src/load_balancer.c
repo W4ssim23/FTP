@@ -28,7 +28,12 @@ int main(int argc, char **argv) {
         server_pids[i] = pid; //port is relative to idx so no need for another array
     }
 
-    int listenfd = Open_listenfd(LB_PORT);
+    int port = LB_PORT;
+    if (argc > 1) {
+        port = atoi(argv[1]);
+    }
+    
+    int listenfd = Open_listenfd(port);
 
     Signal(SIGCHLD, sigchld_handler_lb);
 

@@ -17,11 +17,9 @@ int main(int argc, char **argv)
 {
     int listenfd;
 
-    int port;
+    int port = SRV_PORT;
     if (argc >= 2) {
         port = atoi(argv[1]);
-    } else {
-        port = SRV_PORT;
     }
     listenfd = Open_listenfd(port);
 
