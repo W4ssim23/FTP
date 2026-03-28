@@ -56,15 +56,18 @@ static int receive_res(int clientfd, response_t *resp)
 
 static void get_offset(char *temp_path, request_t *req)
 {
+    char file_path[MAX_PATH_LEN];
+    struct stat st;
+
     snprintf(temp_path, MAX_PATH_LEN, "results/client/.__temp_%s__ftp", req->filename);
-    FILE *tfp = fopen(temp_path, "r");
-    if (tfp)
+    snprintf(file_path, MAX_PATH_LEN, "results/client/%s", req->filename);
+
+    if (access(temp_path, F_OK) == 0)
     {
-        if (fscanf(tfp, "%d", &req->offset) != 1)
-        {
+        if (stat(file_path, &st) == 0)
+            req->offset = (int)st.st_size;
+        else
             req->offset = 0;
-        }
-        fclose(tfp);
     }
     else
     {
@@ -84,7 +87,10 @@ void exec_command(int clientfd, request_t *req)
     }
 
     if (req->type == GET)
+    {
+        system("mkdir -p results/client"); // asure it exists
         get_offset(temp_path, req);
+    }
 
     send_req(clientfd, req);
 
@@ -103,9 +109,6 @@ void exec_command(int clientfd, request_t *req)
     case GET:
     {
         int remaining_size = (int)ntohl((uint32_t)resp.size);
-
-        // just in case it doesnt already exist
-        system("mkdir -p results/client");
 
         char file_path[MAX_PATH_LEN];
         snprintf(file_path, MAX_PATH_LEN, "results/client/%s", req->filename);
@@ -126,12 +129,16 @@ void exec_command(int clientfd, request_t *req)
             return;
         }
 
+        FILE *tfp = fopen(temp_path, "a");
+        if (tfp)
+            fclose(tfp);
+        else
+            printf("Failed to create temp marker, interrupted download may not resume later.\n");
+
         printf("Downloading '%s' (%u bytes remaining, starting offset: %u)...\n", req->filename, remaining_size, req->offset);
 
         uint32_t bytes_received = 0;
         char buf[MAXLINE];
-
-        FILE *tfp = fopen(temp_path, "w");
 
         while (bytes_received < remaining_size)
         {
@@ -149,16 +156,8 @@ void exec_command(int clientfd, request_t *req)
             fwrite(buf, 1, n, fp);
             fflush(fp);
             bytes_received += n;
-
-            if (tfp)
-            {
-                rewind(tfp);
-                fprintf(tfp, "%d\n", req->offset + bytes_received);
-                fflush(tfp);
-            }
         }
-        if (tfp)
-            fclose(tfp);
+
         fclose(fp);
 
         if (bytes_received == remaining_size)
