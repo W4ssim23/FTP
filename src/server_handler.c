@@ -4,7 +4,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 
-void handle_get(int connfd, char *filename) {
+void handle_get(int connfd, char *filename, int offset) {
     response_t resp;
     memset(&resp, 0, sizeof(response_t));
     
@@ -16,7 +16,7 @@ void handle_get(int connfd, char *filename) {
     // AS I SAID THIS IS ONLY FOR NOW I WILL CHANGE IT LATER :D
     if (strchr(filename, '/') != NULL || strchr(filename, '\\') != NULL || strstr(filename, "..") != NULL) {
         resp.status = (status_t)htonl((uint32_t)ERROR);
-        resp.size = htonl(0);
+        resp.size = (int)htonl(0);
         strncpy(resp.message, "Invalid filename: directories not allowed", MAX_NAME_LEN - 1);
         Rio_writen(connfd, &resp, sizeof(response_t));
         return;
@@ -30,7 +30,7 @@ void handle_get(int connfd, char *filename) {
     int fd = open(filepath, O_RDONLY);
     if (fd < 0) {
         resp.status = (status_t)htonl((uint32_t)ERROR);
-        resp.size = htonl(0);
+        resp.size = (int)htonl(0);
         strncpy(resp.message, "File not found or access denied", MAX_NAME_LEN - 1);
         Rio_writen(connfd, &resp, sizeof(response_t));
         return;
@@ -40,14 +40,28 @@ void handle_get(int connfd, char *filename) {
     if (fstat(fd, &sbuf) < 0) {
         close(fd);
         resp.status = (status_t)htonl((uint32_t)ERROR);
-        resp.size = htonl(0);
+        resp.size = (int)htonl(0);
         strncpy(resp.message, "Server error during stat", MAX_NAME_LEN - 1);
         Rio_writen(connfd, &resp, sizeof(response_t));
         return;
     }
     
+    if (offset > 0) {
+        if (lseek(fd, offset, SEEK_SET) == (off_t)-1) {
+            close(fd);
+            resp.status = (status_t)htonl((uint32_t)ERROR);
+            resp.size = (int)htonl(0);
+            strncpy(resp.message, "Server error: could not resume file offset", MAX_NAME_LEN - 1);
+            Rio_writen(connfd, &resp, sizeof(response_t));
+            return;
+        }
+    }
+    
+    int remaining = sbuf.st_size - offset;
+    if (remaining < 0) remaining = 0;
+    
     resp.status = (status_t)htonl((uint32_t)OK);
-    resp.size = htonl((uint32_t)sbuf.st_size);
+    resp.size = (int)htonl((uint32_t)remaining);
     strncpy(resp.message, "OK", MAX_NAME_LEN - 1);
     
     // response
@@ -63,36 +77,30 @@ void handle_get(int connfd, char *filename) {
 }
 
 void handle_client(int connfd) {
-    uint32_t net_type;
+    request_t req;
     
     while (1) {
-        if (Rio_readn(connfd, &net_type, sizeof(uint32_t)) <= 0) {
+        if (Rio_readn(connfd, &req, sizeof(request_t)) <= 0) {
             break; 
         }
         
-        typereq_t type = (typereq_t)ntohl(net_type);
-        char filename[MAX_NAME_LEN];
-        memset(filename, 0, MAX_NAME_LEN);
+        typereq_t type = (typereq_t)ntohl((uint32_t)req.type);
+        int offset = (int)ntohl((uint32_t)req.offset);
+        char *filename = req.filename;
         
         if (type == QUIT) {
             break;
         }
         
-        if (type == GET || type == PUT || type == CD) {
-            if (Rio_readn(connfd, filename, MAX_NAME_LEN) <= 0) {
-                break;
-            }
-        }
-        
         switch (type) {
             case GET:
-                handle_get(connfd, filename);
+                handle_get(connfd, filename, offset);
                 break;
             default: {
                 response_t resp;
                 memset(&resp, 0, sizeof(response_t));
                 resp.status = (status_t)htonl((uint32_t)ERROR);
-                resp.size = htonl(0);
+                resp.size = (int)htonl(0);
                 strncpy(resp.message, "Command not supported by server", MAX_NAME_LEN - 1);
                 Rio_writen(connfd, &resp, sizeof(response_t));
                 break;

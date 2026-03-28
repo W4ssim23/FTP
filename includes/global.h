@@ -7,7 +7,7 @@
 
 
 #define MAX_NAME_LEN 256
-//might store some default settings and macros here is they are not defined idk
+//might store some default settings and macros here is they are not defined idk 
 
 typedef enum {
     GET = 1,
@@ -26,6 +26,7 @@ typedef enum {
 
 typedef struct request_t {
     typereq_t type;
+    int offset;
     char filename[MAX_NAME_LEN];
 } request_t;
 

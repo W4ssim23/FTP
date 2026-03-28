@@ -19,7 +19,7 @@ int parse_command(char *buf, request_t *req) {
             strncpy(req->filename, arg, MAX_NAME_LEN - 1);
         }
         return 0;
-    } else if (strcasecmp(cmd, "quit") == 0 || strcasecmp(cmd, "exit") == 0) {
+    } else if (strcasecmp(cmd, "quit") == 0 || strcasecmp(cmd, "exit") == 0 || strcasecmp(cmd, "bye") == 0) {
         req->type = QUIT;
         return 0;
     } else {
@@ -29,16 +29,30 @@ int parse_command(char *buf, request_t *req) {
 }
 
 void send_req(int clientfd, request_t *req) {
-    uint32_t net_type = htonl((uint32_t)req->type);
-    Rio_writen(clientfd, &net_type, sizeof(uint32_t));
-    
-    Rio_writen(clientfd, req->filename, MAX_NAME_LEN);
+    request_t net_req = *req;
+    net_req.type = (typereq_t)htonl((uint32_t)req->type);
+    net_req.offset = (int)htonl((uint32_t)req->offset);
+    Rio_writen(clientfd, &net_req, sizeof(request_t));
 }
 
 void exec_command(int clientfd, request_t *req) {
     if (req->type == QUIT) {
         Close(clientfd);
         exit(0);
+    }
+    
+    char temp_path[512];
+    if (req->type == GET) {
+        snprintf(temp_path, sizeof(temp_path), "results/client/.__temp_%s__ftp", req->filename);
+        FILE *tfp = fopen(temp_path, "r");
+        if (tfp) {
+            if (fscanf(tfp, "%d", &req->offset) != 1) {
+                req->offset = 0;
+            }
+            fclose(tfp);
+        } else {
+            req->offset = 0;
+        }
     }
     
     send_req(clientfd, req);
@@ -52,7 +66,7 @@ void exec_command(int clientfd, request_t *req) {
             }
             
             status_t status = (status_t)ntohl((uint32_t)resp.status);
-            int file_size = ntohl((uint32_t)resp.size);
+            int remaining_size = (int)ntohl((uint32_t)resp.size);
             
             if (status == OK) {
                 // just in case it doesnt already exist
@@ -61,19 +75,27 @@ void exec_command(int clientfd, request_t *req) {
                 char file_path[512];
                 snprintf(file_path, sizeof(file_path), "results/client/%s", req->filename);
                 
-                FILE *fp = fopen(file_path, "wb");
+                FILE *fp;
+                if (req->offset > 0) {
+                    fp = fopen(file_path, "ab"); // append
+                } else {
+                    fp = fopen(file_path, "wb"); // overwrite
+                }
+                
                 if (fp == NULL) {
                     printf("Failed to open %s for writing\n", file_path);
                     return; 
                 }
                 
-                printf("Downloading '%s' (%u bytes) to %s...\n", req->filename, file_size, file_path);
+                printf("Downloading '%s' (%u bytes remaining, starting offset: %u)...\n", req->filename, remaining_size, req->offset);
                 
                 uint32_t bytes_received = 0;
                 char buf[MAXLINE];
                 
-                while (bytes_received < file_size) {
-                    size_t to_read = file_size - bytes_received;
+                FILE *tfp = fopen(temp_path, "w");
+                
+                while (bytes_received < remaining_size) {
+                    size_t to_read = remaining_size - bytes_received;
                     if (to_read > MAXLINE) to_read = MAXLINE;
                     
                     ssize_t n = read(clientfd, buf, to_read);
@@ -83,17 +105,25 @@ void exec_command(int clientfd, request_t *req) {
                     }
                     
                     fwrite(buf, 1, n, fp);
+                    fflush(fp);
                     bytes_received += n;
+                    
+                    if (tfp) {
+                        rewind(tfp);
+                        fprintf(tfp, "%d\n", req->offset + bytes_received);
+                        fflush(tfp);
+                    }
                 }
+                if (tfp) fclose(tfp);
                 fclose(fp);
                 
-                if (bytes_received == file_size) {
+                if (bytes_received == remaining_size) {
                     printf("Successfully downloaded %s\n", req->filename);
+                    remove(temp_path);
                 } else {
-                    printf("Download interrupted. Received %u of %u bytes.\n", bytes_received, file_size);
+                    printf("Download interrupted. Received %u of %u bytes.\n", bytes_received, remaining_size);
                 }
             } else {
-                // expecting an error message in case it happened
                 printf("Error: %s\n", resp.message);
             }
             break;
