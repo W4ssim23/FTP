@@ -5,5 +5,6 @@
 
 int parse_command(char *buf, request_t *req);
 void exec_command(int clientfd, request_t *req);
+int get_port(char *host, int port);
 
 #endif

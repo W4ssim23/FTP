@@ -150,6 +150,7 @@ void exec_command(int clientfd, request_t *req)
             if (n <= 0)
             {
                 printf("\nConnection dropped during download.\n");
+                // the server side problem fix function here, else break
                 break;
             }
 
@@ -176,4 +177,12 @@ void exec_command(int clientfd, request_t *req)
         printf("Command currently not supported.\n");
         break;
     }
+}
+
+int get_port(char *host, int port) {
+    int clientfd = Open_clientfd(host, port);
+    int server_port_net;
+    Rio_readn(clientfd, &server_port_net, sizeof(int));
+    Close(clientfd);
+    return ntohl(server_port_net);
 }

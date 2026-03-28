@@ -16,7 +16,11 @@ ifndef SERVER_PORT
 SERVER_PORT = 2121
 endif
 
-.PHONY: all clean run
+ifndef SERVER_ADR
+SERVER_ADR = 127.0.0.1
+endif
+
+.PHONY: all clean runserver runclient
 
 all: $(SERVER_BIN) $(CLIENT_BIN)
 
@@ -28,9 +32,13 @@ $(CLIENT_BIN): $(CLIENT_SRC)
 	@mkdir -p $(BIN_DIR)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 
-run: all
+runserver: all
 	@echo "Starting server on port $(SERVER_PORT)..."
 	./$(SERVER_BIN) $(SERVER_PORT)
+
+runclient: all
+	@echo "Starting Client..."
+	./$(CLIENT_BIN) $(SERVER_ADR) $(SERVER_PORT)
 
 clean:
 	rm -rf $(BIN_DIR)/*

@@ -5,8 +5,21 @@
 #define MAX_CLIENTS 10
 #endif
 
+#ifndef MAX_SERVERS
+#define MAX_SERVERS 10
+#endif
+
 #define MAX_NAME_LEN 256
 #define MAX_PATH_LEN 512
+
+#ifndef LB_PORT
+#define LB_PORT 2121
+#endif
+
+#ifndef SRV_PORT
+#define SRV_PORT 38400
+#endif
+
 
 typedef enum
 {

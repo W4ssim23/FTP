@@ -18,8 +18,10 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: %s <host> <port>\n", argv[0]);
         exit(0);
     }
+
+
     host = argv[1];
-    port = atoi(argv[2]);
+    port = get_port(host,atoi(argv[2]));
 
     clientfd = Open_clientfd(host, port);
 
