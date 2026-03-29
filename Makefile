@@ -51,5 +51,5 @@ runlb: $(LOAD_BALANCER_BIN) $(SERVER_BIN)
 	./$(LOAD_BALANCER_BIN) $(SERVER_PORT)
 
 clean:
-	rm -rf $(BIN_DIR)/*
+	rm -rf $(BIN_DIR)
 	rm -f *.o

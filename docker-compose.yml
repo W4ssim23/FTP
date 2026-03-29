@@ -1,0 +1,11 @@
+services:
+  ftp_lb:
+    build: .
+    container_name: ftp_lb
+    ports:
+      - "2121:2121"
+      - "38400-38409:38400-38409"
+    volumes:
+      - ./results/server:/app/results/server
+    restart: unless-stopped
+    init: true
