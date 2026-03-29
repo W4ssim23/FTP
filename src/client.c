@@ -2,7 +2,11 @@
 #include "client.h"
 #include "global.h"
 
-// to do : design the switch case with handler_case
+static int prepare_get_request(request_t *req, char *temp_path);
+static int prepare_put_request(request_t *req);
+static void handle_get_response(int *clientfd, request_t *req, response_t *resp, conn_ctx_t *ctx, char *temp_path);
+static void handle_put_response(int *clientfd, request_t *req, response_t *resp);
+static void handle_ls_response(int clientfd, response_t *resp);
 
 int parse_command(char *buf, request_t *req)
 {
@@ -52,7 +56,7 @@ int parse_command(char *buf, request_t *req)
             strncpy(req->filename, arg, MAX_NAME_LEN - 1);
         else
         {
-            printf("Usage: cd <path>\n");
+            printf("\033[35mUsage: cd \033[32m<path>\033[0m\n");
             return -1;
         }
         return 0;
@@ -64,7 +68,7 @@ int parse_command(char *buf, request_t *req)
             strncpy(req->filename, arg, MAX_NAME_LEN - 1);
         else
         {
-            printf("Usage: mkdir <path>\n");
+            printf("\033[35mUsage: mkdir \033[32m<path>\033[0m\n");
             return -1;
         }
         return 0;
@@ -76,7 +80,7 @@ int parse_command(char *buf, request_t *req)
             strncpy(req->filename, arg, MAX_NAME_LEN - 1);
         else
         {
-            printf("Usage: rm <path>\n");
+            printf("\033[35mUsage: rm \033[32m<path>\033[0m\n");
             return -1;
         }
         return 0;
@@ -88,7 +92,7 @@ int parse_command(char *buf, request_t *req)
     }
     else
     {
-        printf("Unknown command: %s\n", cmd);
+        printf("\033[31mUnknown command: %s\033[0m\n", cmd);
         return -1;
     }
 }
@@ -131,7 +135,7 @@ static void get_offset(char *temp_path, request_t *req)
 
 void exec_command(int *clientfd, request_t *req, conn_ctx_t *ctx)
 {
-    char temp_path[MAX_PATH_LEN];
+    char temp_path[MAX_PATH_LEN] = {0};
     response_t resp;
 
     if (req->type == QUIT)
@@ -142,174 +146,47 @@ void exec_command(int *clientfd, request_t *req, conn_ctx_t *ctx)
 
     if (req->type == GET)
     {
-        system("mkdir -p results/client"); // asure it exists
-        get_offset(temp_path, req);
-    }
-
-    if (req->type == PUT)
-    {
-        char file_path[MAX_PATH_LEN];
-        struct stat st;
-
-        snprintf(file_path, MAX_PATH_LEN, "results/client/%s", req->filename);
-
-        if (stat(file_path, &st) < 0)
-        {
-            printf("File not found: %s\n", file_path);
+        if (prepare_get_request(req, temp_path) < 0)
             return;
-        }
-
-        req->offset = (int)st.st_size;
+    }
+    else if (req->type == PUT)
+    {
+        if (prepare_put_request(req) < 0)
+            return;
     }
 
     send_req(*clientfd, req);
-
     receive_res(*clientfd, &resp);
 
     if (resp.status != OK)
     {
-        printf("Error: %s\n", resp.message);
+        printf("\033[35mError: \033[31m%s\033[0m\n", resp.message);
         return;
     }
 
     switch (req->type)
     {
     case GET:
-    {
-        int remaining_size = resp.size;
-
-        char file_path[MAX_PATH_LEN];
-        snprintf(file_path, MAX_PATH_LEN, "results/client/%s", req->filename);
-
-        FILE *fp;
-        if (req->offset > 0)
-        {
-            fp = fopen(file_path, "ab");
-        }
-        else
-        {
-            fp = fopen(file_path, "wb");
-        }
-
-        if (fp == NULL)
-        {
-            printf("Failed to open %s for writing\n", file_path);
-            return;
-        }
-
-        FILE *tfp = fopen(temp_path, "a");
-        if (tfp)
-            fclose(tfp);
-        else
-            printf("Failed to create temp marker, interrupted download may not resume later.\n");
-
-        printf("Downloading '%s' (%u bytes remaining, starting offset: %u)...\n", req->filename, remaining_size, req->offset);
-
-        uint32_t bytes_received = 0;
-        char buf[MAXLINE];
-
-        while (bytes_received < remaining_size)
-        {
-            size_t to_read = remaining_size - bytes_received;
-            if (to_read > MAXLINE)
-                to_read = MAXLINE;
-
-            ssize_t n = rio_readn(*clientfd, buf, to_read);
-            if (n <= 0)
-            {
-                printf("\nConnection dropped ...\n");
-                fclose(fp);
-
-                if (ctx != NULL)
-                {
-                    Close(*clientfd);
-                    printf("Trying to reconnect via %s:%d ...\n", ctx->host, ctx->port);
-
-                    // update offset to what wehave received so far
-                    req->offset += (int)bytes_received;
-                    *clientfd = get_worker(ctx);
-                    if (*clientfd < 0)
-                    {
-                        printf("Reconnect failed. Download interrupted.\n");
-                        printf("download interrupted at %d bytes.\n", req->offset);
-                        exit(0);
-                    }
-
-                    printf("Reconnected. Resuming download from offset %d ...\n", req->offset);
-                    exec_command(clientfd, req, ctx);
-                }
-                return;
-            }
-
-            fwrite(buf, 1, n, fp);
-            fflush(fp);
-            bytes_received += n;
-        }
-
-        fclose(fp);
-
-        if (bytes_received == remaining_size)
-        {
-            printf("Successfully downloaded %s\n", req->filename);
-            remove(temp_path);
-        }
-        else
-        {
-            printf("Download interrupted. Received %u of %u bytes.\n", bytes_received, remaining_size);
-        }
-
+        handle_get_response(clientfd, req, &resp, ctx, temp_path);
         break;
-    }
+
     case PUT:
-        char file_path[MAX_PATH_LEN];
-        snprintf(file_path, MAX_PATH_LEN, "results/client/%s", req->filename);
-
-        int fd = open(file_path, O_RDONLY);
-        if (fd < 0)
-        {
-            printf("Failed to open local file %s\n", file_path);
-            return;
-        }
-
-        printf("Uploading '%s' (%d bytes)...\n", req->filename, resp.size);
-
-        char buf[MAXLINE];
-        ssize_t n;
-        while ((n = read(fd, buf, MAXLINE)) > 0)
-        {
-            Rio_writen(*clientfd, buf, n);
-        }
-
-        close(fd);
-        printf("Successfully uploaded %s\n", req->filename);
+        handle_put_response(clientfd, req, &resp);
         break;
+
+    case LS:
+        handle_ls_response(*clientfd, &resp);
+        break;
+
     case PWD:
     case CD:
     case MKDIR:
     case RM:
         printf("%s\n", resp.message);
         break;
-    case LS:
-    {
-        if (resp.size <= 0)
-        {
-            printf("(empty)\n");
-            break;
-        }
-        char *listing = malloc(resp.size + 1);
-        if (!listing)
-        {
-            printf("Out of memory\n");
-            break;
-        }
-        Rio_readn(*clientfd, listing, resp.size);
-        listing[resp.size] = '\0';
-        printf("%s", listing);
-        free(listing);
-        break;
-    }
+
     default:
-        printf("Command currently not supported.\n");
+        printf("\033[31mCommand currently not supported.\033[0m\n");
         break;
     }
 }
@@ -325,7 +202,6 @@ int get_worker(conn_ctx_t *ctx)
     if (clientfd < 0)
         return -1;
 
-    // send RECONNECT request
     int req_net = htonl(RECONNECT);
     Rio_writen(clientfd, &req_net, sizeof(int));
 
@@ -343,11 +219,159 @@ int get_worker(conn_ctx_t *ctx)
         if (clientfd < 0)
             return -1;
 
-        // send RECONNECT handshake to the worker and ignore it
         Rio_writen(clientfd, &req_net, sizeof(int));
         reconnect_resp_t dummy;
         Rio_readn(clientfd, &dummy, sizeof(reconnect_resp_t));
     }
 
     return clientfd;
+}
+
+static int prepare_get_request(request_t *req, char *temp_path)
+{
+    system("mkdir -p results/client");
+    get_offset(temp_path, req);
+    return 0;
+}
+
+static int prepare_put_request(request_t *req)
+{
+    char file_path[MAX_PATH_LEN];
+    struct stat st;
+
+    snprintf(file_path, MAX_PATH_LEN, "results/client/%s", req->filename);
+
+    if (stat(file_path, &st) < 0)
+    {
+        printf("\033[35mFile not found: \033[32m%s\033[0m\n", file_path);
+        return -1;
+    }
+
+    req->offset = (int)st.st_size;
+    return 0;
+}
+
+static void handle_get_response(int *clientfd, request_t *req, response_t *resp, conn_ctx_t *ctx, char *temp_path)
+{
+    int remaining_size = resp->size;
+
+    char file_path[MAX_PATH_LEN];
+    snprintf(file_path, MAX_PATH_LEN, "results/client/%s", req->filename);
+
+    FILE *fp;
+    if (req->offset > 0)
+        fp = fopen(file_path, "ab");
+    else
+        fp = fopen(file_path, "wb");
+
+    if (fp == NULL)
+    {
+        printf("\033[35mFailed to open \033[31m%s\033[35m for writing\033[0m\n", file_path);
+        return;
+    }
+
+    FILE *tfp = fopen(temp_path, "a");
+    if (tfp)
+        fclose(tfp);
+    else
+        printf("\033[35mFailed to create temp marker, interrupted download may not resume later.\033[0m\n");
+
+    printf("\033[35mDownloading \033[32m'%s'\033[35m (\033[31m%d\033[35m bytes remaining, starting offset: \033[31m%d\033[35m)...\033[0m\n",
+           req->filename, remaining_size, req->offset);
+
+    int bytes_received = 0;
+    char buf[MAXLINE];
+
+    while (bytes_received < remaining_size)
+    {
+        size_t to_read = remaining_size - bytes_received;
+        if (to_read > MAXLINE)
+            to_read = MAXLINE;
+
+        ssize_t n = rio_readn(*clientfd, buf, to_read);
+        if (n <= 0)
+        {
+            printf("\n\033[35mConnection dropped ...\033[0m\n");
+            fclose(fp);
+
+            if (ctx != NULL)
+            {
+                Close(*clientfd);
+                printf("\033[35mTrying to reconnect via \033[31m%s\033[35m:\033[31m%d\033[35m ...\033[0m\n", ctx->host, ctx->port);
+
+                req->offset += bytes_received;
+                *clientfd = get_worker(ctx);
+
+                if (*clientfd < 0)
+                {
+                    printf("\033[31mReconnect failed. Download interrupted.\033[0m\n");
+                    printf("\033[35mDownload interrupted at %d bytes.\033[0m\n", req->offset);
+                    exit(0);
+                }
+
+                printf("\033[35mReconnected. Resuming download from offset \033[31m%d\033[35m ...\033[0m\n", req->offset);
+                exec_command(clientfd, req, ctx);
+            }
+            return;
+        }
+
+        fwrite(buf, 1, n, fp);
+        fflush(fp);
+        bytes_received += n;
+    }
+
+    fclose(fp);
+
+    if (bytes_received == remaining_size)
+    {
+        printf("\033[32mSuccessfully downloaded \033[31m%s\033[0m\n", req->filename);
+        remove(temp_path);
+    }
+    else
+    {
+        printf("\033[35mDownload interrupted. Received \033[31m%d of %d\033[35m bytes.\033[0m\n", bytes_received, remaining_size);
+    }
+}
+
+static void handle_put_response(int *clientfd, request_t *req, response_t *resp)
+{
+    char file_path[MAX_PATH_LEN];
+    snprintf(file_path, MAX_PATH_LEN, "results/client/%s", req->filename);
+
+    int fd = open(file_path, O_RDONLY);
+    if (fd < 0)
+    {
+        printf("\033[35mFailed to open local file \033[31m%s\033[0m\n", file_path);
+        return;
+    }
+
+    printf("\033[35mUploading \033[31m'%s'\033[35m (\033[31m%d\033[35m bytes)...\033[0m\n", req->filename, resp->size);
+
+    char buf[MAXLINE];
+    ssize_t n;
+    while ((n = read(fd, buf, MAXLINE)) > 0)
+    {
+        Rio_writen(*clientfd, buf, n);
+    }
+
+    close(fd);
+    printf("\033[32mSuccessfully uploaded %s\033[0m\n", req->filename);
+}
+
+static void handle_ls_response(int clientfd, response_t *resp)
+{
+    if (resp->size <= 0)
+    {
+        printf("(empty)\n");
+        return;
+    }
+
+    char *listing = malloc(resp->size + 1);
+    if (!listing)
+        return;
+
+    Rio_readn(clientfd, listing, resp->size);
+    listing[resp->size] = '\0';
+    printf("%s", listing);
+    free(listing);
 }

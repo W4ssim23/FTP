@@ -4,7 +4,26 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 
-// add receive request send responce to fix repetitive code
+static int receive_req(int connfd, request_t *req)
+{
+    if (rio_readn(connfd, req, sizeof(request_t)) <= 0)
+    {
+        return -1;
+    }
+    req->type = (typereq_t)ntohl((uint32_t)req->type);
+    req->offset = (int)ntohl((uint32_t)req->offset);
+    return 0;
+}
+
+static void send_resp(int connfd, status_t status, int size, char *message)
+{
+    response_t resp;
+    memset(&resp, 0, sizeof(response_t));
+    resp.status = (status_t)htonl((uint32_t)status);
+    resp.size = (int)htonl((uint32_t)size);
+    strncpy(resp.message, message, MAX_NAME_LEN - 1);
+    Rio_writen(connfd, &resp, sizeof(response_t));
+}
 
 void handle_client(int connfd)
 {
@@ -12,66 +31,44 @@ void handle_client(int connfd)
 
     while (1)
     {
-        if (rio_readn(connfd, &req, sizeof(request_t)) <= 0)
+        if (receive_req(connfd, &req) < 0)
         {
-            // printf("Client disconnected\n");
+            fprintf(stderr, "\033[35mClient disconnected, \033[31mworker %d\033[35m is free\033[0m\n", getpid());
             break;
         }
 
-        typereq_t type = (typereq_t)ntohl((uint32_t)req.type);
-        int offset = (int)ntohl((uint32_t)req.offset);
-        char *filename = req.filename;
-
-        if (type == QUIT)
+        if (req.type == QUIT)
         {
+            fprintf(stderr, "\033[35mClient left, \033[31mworker %d\033[35m is free\033[0m\n", getpid());
             break;
         }
 
-        switch (type)
+        switch (req.type)
         {
         case GET:
-            handle_get(connfd, filename, offset);
+            handle_get(connfd, req.filename, req.offset);
             break;
         case LS:
             handle_ls(connfd);
             break;
         case RM:
-            handle_rm(connfd, filename);
+            handle_rm(connfd, req.filename);
             break;
         case PUT:
-            handle_put(connfd, filename, offset);
+            handle_put(connfd, req.filename, req.offset);
             break;
         default:
-        {
-            response_t resp;
-            memset(&resp, 0, sizeof(response_t));
-            resp.status = (status_t)htonl((uint32_t)ERROR);
-            resp.size = (int)htonl(0);
-            strncpy(resp.message, "Command not supported by server", MAX_NAME_LEN - 1);
-            Rio_writen(connfd, &resp, sizeof(response_t));
+            send_resp(connfd, ERROR, 0, "Command not supported by server");
             break;
-        }
         }
     }
 }
 
 void handle_get(int connfd, char *filename, int offset)
 {
-    response_t resp;
-    memset(&resp, 0, sizeof(response_t));
-
-    // just for security
-    // since i dont want the client to get access to non authorised files
-    // now it will just send files that are present in the working directory
-    // of the server (now its results/server but i will try to make it more dynamic later)
-    // so i just check if he is truing to change the directory and rejects the request direaclty
-    // AS I SAID THIS IS ONLY FOR NOW I WILL CHANGE IT LATER :D
-    if (strchr(filename, '/') != NULL || strchr(filename, '\\') != NULL || strstr(filename, "..") != NULL)
+    if (strstr(filename, "..") != NULL || filename[0] == '/')
     {
-        resp.status = (status_t)htonl((uint32_t)ERROR);
-        resp.size = (int)htonl(0);
-        strncpy(resp.message, "Invalid filename: directories not allowed", MAX_NAME_LEN - 1);
-        Rio_writen(connfd, &resp, sizeof(response_t));
+        send_resp(connfd, ERROR, 0, "Invalid filename: directories not allowed");
         return;
     }
 
@@ -83,10 +80,7 @@ void handle_get(int connfd, char *filename, int offset)
     int fd = open(filepath, O_RDONLY);
     if (fd < 0)
     {
-        resp.status = (status_t)htonl((uint32_t)ERROR);
-        resp.size = (int)htonl(0);
-        strncpy(resp.message, "File not found or access denied", MAX_NAME_LEN - 1);
-        Rio_writen(connfd, &resp, sizeof(response_t));
+        send_resp(connfd, ERROR, 0, "File not found or access denied");
         return;
     }
 
@@ -94,20 +88,14 @@ void handle_get(int connfd, char *filename, int offset)
     if (fstat(fd, &sbuf) < 0)
     {
         close(fd);
-        resp.status = (status_t)htonl((uint32_t)ERROR);
-        resp.size = (int)htonl(0);
-        strncpy(resp.message, "Server error during stat", MAX_NAME_LEN - 1);
-        Rio_writen(connfd, &resp, sizeof(response_t));
+        send_resp(connfd, ERROR, 0, "Server error during stat");
         return;
     }
 
     if (offset < 0 || offset > sbuf.st_size)
     {
         close(fd);
-        resp.status = (status_t)htonl((uint32_t)ERROR);
-        resp.size = (int)htonl(0);
-        strncpy(resp.message, "Invalid resume offset", MAX_NAME_LEN - 1);
-        Rio_writen(connfd, &resp, sizeof(response_t));
+        send_resp(connfd, ERROR, 0, "Invalid resume offset");
         return;
     }
 
@@ -116,10 +104,7 @@ void handle_get(int connfd, char *filename, int offset)
         if (lseek(fd, offset, SEEK_SET) == (off_t)-1)
         {
             close(fd);
-            resp.status = (status_t)htonl((uint32_t)ERROR);
-            resp.size = (int)htonl(0);
-            strncpy(resp.message, "Server error: could not resume file offset", MAX_NAME_LEN - 1);
-            Rio_writen(connfd, &resp, sizeof(response_t));
+            send_resp(connfd, ERROR, 0, "Server error: could not resume file offset");
             return;
         }
     }
@@ -128,14 +113,8 @@ void handle_get(int connfd, char *filename, int offset)
     if (remaining < 0)
         remaining = 0;
 
-    resp.status = (status_t)htonl((uint32_t)OK);
-    resp.size = (int)htonl((uint32_t)remaining);
-    strncpy(resp.message, "OK", MAX_NAME_LEN - 1);
+    send_resp(connfd, OK, remaining, "OK");
 
-    // response
-    Rio_writen(connfd, &resp, sizeof(response_t));
-
-    // stream
     char buf[MAXLINE];
     ssize_t n;
     while ((n = read(fd, buf, MAXLINE)) > 0)
@@ -149,18 +128,12 @@ extern char **environ;
 
 void handle_ls(int connfd)
 {
-    response_t resp;
-    memset(&resp, 0, sizeof(response_t));
-
     system("mkdir -p results/server");
 
     int pipefd[2];
     if (pipe(pipefd) < 0)
     {
-        resp.status = (status_t)htonl((uint32_t)ERROR);
-        resp.size = htonl(0);
-        strncpy(resp.message, "pipe failed", MAX_NAME_LEN - 1);
-        Rio_writen(connfd, &resp, sizeof(resp));
+        send_resp(connfd, ERROR, 0, "pipe failed");
         return;
     }
 
@@ -169,11 +142,7 @@ void handle_ls(int connfd)
     {
         close(pipefd[0]);
         close(pipefd[1]);
-
-        resp.status = (status_t)htonl((uint32_t)ERROR);
-        resp.size = htonl(0);
-        strncpy(resp.message, "fork failed", MAX_NAME_LEN - 1);
-        Rio_writen(connfd, &resp, sizeof(resp));
+        send_resp(connfd, ERROR, 0, "fork failed");
         return;
     }
 
@@ -204,11 +173,7 @@ void handle_ls(int connfd)
     {
         close(pipefd[0]);
         waitpid(pid, NULL, 0);
-
-        resp.status = (status_t)htonl((uint32_t)ERROR);
-        resp.size = htonl(0);
-        strncpy(resp.message, "malloc failed", MAX_NAME_LEN - 1);
-        Rio_writen(connfd, &resp, sizeof(resp));
+        send_resp(connfd, ERROR, 0, "malloc failed");
         return;
     }
 
@@ -228,11 +193,7 @@ void handle_ls(int connfd)
                 free(listing);
                 close(pipefd[0]);
                 waitpid(pid, NULL, 0);
-
-                resp.status = (status_t)htonl((uint32_t)ERROR);
-                resp.size = htonl(0);
-                strncpy(resp.message, "realloc() failed", MAX_NAME_LEN - 1);
-                Rio_writen(connfd, &resp, sizeof(resp));
+                send_resp(connfd, ERROR, 0, "realloc failed");
                 return;
             }
             listing = tmp;
@@ -245,11 +206,7 @@ void handle_ls(int connfd)
     close(pipefd[0]);
     waitpid(pid, NULL, 0);
 
-    resp.status = (status_t)htonl((uint32_t)OK);
-    resp.size = (int)htonl((uint32_t)total);
-    strncpy(resp.message, "OK", MAX_NAME_LEN - 1);
-
-    Rio_writen(connfd, &resp, sizeof(resp));
+    send_resp(connfd, OK, (int)total, "OK");
 
     if (total > 0)
         Rio_writen(connfd, listing, total);
@@ -259,24 +216,15 @@ void handle_ls(int connfd)
 
 void handle_rm(int connfd, char *path)
 {
-    response_t resp;
-    memset(&resp, 0, sizeof(response_t));
-
     if (path == NULL || path[0] == '\0')
     {
-        resp.status = (status_t)htonl((uint32_t)ERROR);
-        resp.size = htonl(0);
-        strncpy(resp.message, "Usage: rm <path>", MAX_NAME_LEN - 1);
-        Rio_writen(connfd, &resp, sizeof(resp));
+        send_resp(connfd, ERROR, 0, "Usage: rm <path>");
         return;
     }
 
     if (strstr(path, "..") != NULL || path[0] == '/')
     {
-        resp.status = (status_t)htonl((uint32_t)ERROR);
-        resp.size = htonl(0);
-        strncpy(resp.message, "Invalid path", MAX_NAME_LEN - 1);
-        Rio_writen(connfd, &resp, sizeof(resp));
+        send_resp(connfd, ERROR, 0, "Invalid path");
         return;
     }
 
@@ -288,10 +236,7 @@ void handle_rm(int connfd, char *path)
     struct stat st;
     if (stat(fullpath, &st) < 0)
     {
-        resp.status = (status_t)htonl((uint32_t)ERROR);
-        resp.size = htonl(0);
-        strncpy(resp.message, "Not found", MAX_NAME_LEN - 1);
-        Rio_writen(connfd, &resp, sizeof(resp));
+        send_resp(connfd, ERROR, 0, "Not found");
         return;
     }
 
@@ -303,48 +248,30 @@ void handle_rm(int connfd, char *path)
 
     if (rc < 0)
     {
-        resp.status = (status_t)htonl((uint32_t)ERROR);
-        resp.size = htonl(0);
-        strncpy(resp.message, "Remove failed", MAX_NAME_LEN - 1);
-        Rio_writen(connfd, &resp, sizeof(resp));
+        send_resp(connfd, ERROR, 0, "Remove failed");
         return;
     }
 
-    resp.status = (status_t)htonl((uint32_t)OK);
-    resp.size = htonl(0);
-    strncpy(resp.message, "Removed successfully", MAX_NAME_LEN - 1);
-    Rio_writen(connfd, &resp, sizeof(resp));
+    send_resp(connfd, OK, 0, "Removed successfully");
 }
 
 void handle_put(int connfd, char *filename, int filesize)
 {
-    response_t resp;
-    memset(&resp, 0, sizeof(response_t));
-
     if (filename == NULL || filename[0] == '\0')
     {
-        resp.status = (status_t)htonl((uint32_t)ERROR);
-        resp.size = htonl(0);
-        strncpy(resp.message, "Usage: put <filename>", MAX_NAME_LEN - 1);
-        Rio_writen(connfd, &resp, sizeof(resp));
+        send_resp(connfd, ERROR, 0, "Usage: put <filename>");
         return;
     }
 
     if (strchr(filename, '/') != NULL || strchr(filename, '\\') != NULL || strstr(filename, "..") != NULL)
     {
-        resp.status = (status_t)htonl((uint32_t)ERROR);
-        resp.size = htonl(0);
-        strncpy(resp.message, "Not allowed", MAX_NAME_LEN - 1);
-        Rio_writen(connfd, &resp, sizeof(resp));
+        send_resp(connfd, ERROR, 0, "Not allowed");
         return;
     }
 
     if (filesize < 0)
     {
-        resp.status = (status_t)htonl((uint32_t)ERROR);
-        resp.size = htonl(0);
-        strncpy(resp.message, "Invalid file size", MAX_NAME_LEN - 1);
-        Rio_writen(connfd, &resp, sizeof(resp));
+        send_resp(connfd, ERROR, 0, "Invalid file size");
         return;
     }
 
@@ -356,23 +283,15 @@ void handle_put(int connfd, char *filename, int filesize)
     int fd = open(filepath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0)
     {
-        resp.status = (status_t)htonl((uint32_t)ERROR);
-        resp.size = htonl(0);
-        strncpy(resp.message, "Couldnt creat file", MAX_NAME_LEN - 1);
-        Rio_writen(connfd, &resp, sizeof(resp));
+        send_resp(connfd, ERROR, 0, "Couldnt creat file");
         return;
     }
 
-    // ack
-    resp.status = (status_t)htonl((uint32_t)OK);
-    resp.size = (int)htonl((uint32_t)filesize);
-    strncpy(resp.message, "Ready to receive file", MAX_NAME_LEN - 1);
-    Rio_writen(connfd, &resp, sizeof(resp));
+    send_resp(connfd, OK, filesize, "Ready to receive file");
 
     char buf[MAXLINE];
     int remaining = filesize;
 
-    // we either get the full file , or delete the part we got so far (in case of an error)
     while (remaining > 0)
     {
         int to_read = remaining > MAXLINE ? MAXLINE : remaining;

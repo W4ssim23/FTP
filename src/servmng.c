@@ -1,6 +1,6 @@
 
 
-//initial core was taking from the echo tp then got modified 
+// initial core was taking from the echo tp then got modified
 
 #include "csapp.h"
 #include "server_handler.h"
@@ -18,7 +18,8 @@ int main(int argc, char **argv)
     int listenfd;
 
     int port = SRV_PORT;
-    if (argc >= 2) {
+    if (argc >= 2)
+    {
         port = atoi(argv[1]);
     }
     listenfd = Open_listenfd(port);
@@ -26,10 +27,12 @@ int main(int argc, char **argv)
     Signal(SIGCHLD, sigchld_handler);
 
     // pool
-    for (int i = 0; i < MAX_CLIENTS; i++) {
+    for (int i = 0; i < MAX_CLIENTS; i++)
+    {
         pid_t pid = Fork();
 
-        if (pid == 0) {
+        if (pid == 0)
+        {
             worker_loop(listenfd);
             exit(0);
         }
@@ -37,9 +40,10 @@ int main(int argc, char **argv)
         pool_pids[i] = pid;
     }
 
-
-    while (1) { // might have a race condition but will be treated later
-        if (child_died) {
+    while (1)
+    { // might have a race condition but will be treated later
+        if (child_died)
+        {
             child_died = 0;
             reap_and_respawn(listenfd, pool_pids);
         }
