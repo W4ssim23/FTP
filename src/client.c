@@ -2,6 +2,8 @@
 #include "client.h"
 #include "global.h"
 
+// to do : design the switch case with handler_case
+
 int parse_command(char *buf, request_t *req)
 {
     char cmd[MAX_NAME_LEN] = {0};
@@ -18,6 +20,15 @@ int parse_command(char *buf, request_t *req)
     if (strcasecmp(cmd, "get") == 0)
     {
         req->type = GET;
+        if (n > 1)
+        {
+            strncpy(req->filename, arg, MAX_NAME_LEN - 1);
+        }
+        return 0;
+    }
+    else if (strcasecmp(cmd, "put") == 0)
+    {
+        req->type = PUT;
         if (n > 1)
         {
             strncpy(req->filename, arg, MAX_NAME_LEN - 1);
@@ -90,14 +101,11 @@ static void send_req(int clientfd, request_t *req)
     Rio_writen(clientfd, &net_req, sizeof(request_t));
 }
 
-static int receive_res(int clientfd, response_t *resp)
+static void receive_res(int clientfd, response_t *resp)
 {
-    if (Rio_readn(clientfd, resp, sizeof(response_t)) <= 0)
-    {
-        printf("Server disconnected or error reading response.\n");
-        return -1;
-    }
-    return 0;
+    Rio_readn(clientfd, resp, sizeof(response_t));
+    resp->size = (int)ntohl((uint32_t)resp->size);
+    resp->status = (status_t)ntohl((uint32_t)resp->status);
 }
 
 static void get_offset(char *temp_path, request_t *req)
@@ -138,13 +146,27 @@ void exec_command(int *clientfd, request_t *req, conn_ctx_t *ctx)
         get_offset(temp_path, req);
     }
 
+    if (req->type == PUT)
+    {
+        char file_path[MAX_PATH_LEN];
+        struct stat st;
+
+        snprintf(file_path, MAX_PATH_LEN, "results/client/%s", req->filename);
+
+        if (stat(file_path, &st) < 0)
+        {
+            printf("File not found: %s\n", file_path);
+            return;
+        }
+
+        req->offset = (int)st.st_size;
+    }
+
     send_req(*clientfd, req);
 
-    if (receive_res(*clientfd, &resp) < 0)
-        return;
+    receive_res(*clientfd, &resp);
 
-    status_t status = (status_t)ntohl((uint32_t)resp.status);
-    if (status != OK)
+    if (resp.status != OK)
     {
         printf("Error: %s\n", resp.message);
         return;
@@ -154,7 +176,7 @@ void exec_command(int *clientfd, request_t *req, conn_ctx_t *ctx)
     {
     case GET:
     {
-        int remaining_size = (int)ntohl((uint32_t)resp.size);
+        int remaining_size = resp.size;
 
         char file_path[MAX_PATH_LEN];
         snprintf(file_path, MAX_PATH_LEN, "results/client/%s", req->filename);
@@ -192,7 +214,7 @@ void exec_command(int *clientfd, request_t *req, conn_ctx_t *ctx)
             if (to_read > MAXLINE)
                 to_read = MAXLINE;
 
-            ssize_t n = Rio_readn(*clientfd, buf, to_read);
+            ssize_t n = rio_readn(*clientfd, buf, to_read);
             if (n <= 0)
             {
                 printf("\nConnection dropped ...\n");
@@ -238,6 +260,29 @@ void exec_command(int *clientfd, request_t *req, conn_ctx_t *ctx)
 
         break;
     }
+    case PUT:
+        char file_path[MAX_PATH_LEN];
+        snprintf(file_path, MAX_PATH_LEN, "results/client/%s", req->filename);
+
+        int fd = open(file_path, O_RDONLY);
+        if (fd < 0)
+        {
+            printf("Failed to open local file %s\n", file_path);
+            return;
+        }
+
+        printf("Uploading '%s' (%d bytes)...\n", req->filename, resp.size);
+
+        char buf[MAXLINE];
+        ssize_t n;
+        while ((n = read(fd, buf, MAXLINE)) > 0)
+        {
+            Rio_writen(*clientfd, buf, n);
+        }
+
+        close(fd);
+        printf("Successfully uploaded %s\n", req->filename);
+        break;
     case PWD:
     case CD:
     case MKDIR:
@@ -246,20 +291,19 @@ void exec_command(int *clientfd, request_t *req, conn_ctx_t *ctx)
         break;
     case LS:
     {
-        int listing_size = (int)ntohl((uint32_t)resp.size);
-        if (listing_size <= 0)
+        if (resp.size <= 0)
         {
             printf("(empty)\n");
             break;
         }
-        char *listing = malloc(listing_size + 1);
+        char *listing = malloc(resp.size + 1);
         if (!listing)
         {
             printf("Out of memory\n");
             break;
         }
-        Rio_readn(*clientfd, listing, listing_size);
-        listing[listing_size] = '\0';
+        Rio_readn(*clientfd, listing, resp.size);
+        listing[resp.size] = '\0';
         printf("%s", listing);
         free(listing);
         break;

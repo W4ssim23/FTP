@@ -4,7 +4,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 
-
+// add receive request send responce to fix repetitive code
 
 void handle_client(int connfd)
 {
@@ -12,7 +12,7 @@ void handle_client(int connfd)
 
     while (1)
     {
-        if (Rio_readn(connfd, &req, sizeof(request_t)) <= 0)
+        if (rio_readn(connfd, &req, sizeof(request_t)) <= 0)
         {
             // printf("Client disconnected\n");
             break;
@@ -38,6 +38,9 @@ void handle_client(int connfd)
         case RM:
             handle_rm(connfd, filename);
             break;
+        case PUT:
+            handle_put(connfd, filename, offset);
+            break;
         default:
         {
             response_t resp;
@@ -51,8 +54,6 @@ void handle_client(int connfd)
         }
     }
 }
-
-
 
 void handle_get(int connfd, char *filename, int offset)
 {
@@ -143,10 +144,6 @@ void handle_get(int connfd, char *filename, int offset)
     }
     close(fd);
 }
-
-
-
-
 
 extern char **environ;
 
@@ -317,4 +314,86 @@ void handle_rm(int connfd, char *path)
     resp.size = htonl(0);
     strncpy(resp.message, "Removed successfully", MAX_NAME_LEN - 1);
     Rio_writen(connfd, &resp, sizeof(resp));
+}
+
+void handle_put(int connfd, char *filename, int filesize)
+{
+    response_t resp;
+    memset(&resp, 0, sizeof(response_t));
+
+    if (filename == NULL || filename[0] == '\0')
+    {
+        resp.status = (status_t)htonl((uint32_t)ERROR);
+        resp.size = htonl(0);
+        strncpy(resp.message, "Usage: put <filename>", MAX_NAME_LEN - 1);
+        Rio_writen(connfd, &resp, sizeof(resp));
+        return;
+    }
+
+    if (strchr(filename, '/') != NULL || strchr(filename, '\\') != NULL || strstr(filename, "..") != NULL)
+    {
+        resp.status = (status_t)htonl((uint32_t)ERROR);
+        resp.size = htonl(0);
+        strncpy(resp.message, "Not allowed", MAX_NAME_LEN - 1);
+        Rio_writen(connfd, &resp, sizeof(resp));
+        return;
+    }
+
+    if (filesize < 0)
+    {
+        resp.status = (status_t)htonl((uint32_t)ERROR);
+        resp.size = htonl(0);
+        strncpy(resp.message, "Invalid file size", MAX_NAME_LEN - 1);
+        Rio_writen(connfd, &resp, sizeof(resp));
+        return;
+    }
+
+    system("mkdir -p results/server");
+
+    char filepath[MAX_PATH_LEN];
+    snprintf(filepath, sizeof(filepath), "results/server/%s", filename);
+
+    int fd = open(filepath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0)
+    {
+        resp.status = (status_t)htonl((uint32_t)ERROR);
+        resp.size = htonl(0);
+        strncpy(resp.message, "Couldnt creat file", MAX_NAME_LEN - 1);
+        Rio_writen(connfd, &resp, sizeof(resp));
+        return;
+    }
+
+    // ack
+    resp.status = (status_t)htonl((uint32_t)OK);
+    resp.size = (int)htonl((uint32_t)filesize);
+    strncpy(resp.message, "Ready to receive file", MAX_NAME_LEN - 1);
+    Rio_writen(connfd, &resp, sizeof(resp));
+
+    char buf[MAXLINE];
+    int remaining = filesize;
+
+    // we either get the full file , or delete the part we got so far (in case of an error)
+    while (remaining > 0)
+    {
+        int to_read = remaining > MAXLINE ? MAXLINE : remaining;
+        ssize_t n = rio_readn(connfd, buf, to_read);
+
+        if (n <= 0)
+        {
+            close(fd);
+            unlink(filepath);
+            return;
+        }
+
+        if (write(fd, buf, n) != n)
+        {
+            close(fd);
+            unlink(filepath);
+            return;
+        }
+
+        remaining -= n;
+    }
+
+    close(fd);
 }

@@ -8,6 +8,6 @@ void handle_mkdir(int connfd, char *path);
 void handle_cd(int connfd, char *path);
 void handle_pwd(int connfd);
 void handle_get(int connfd, char *filename, int offset);
-
+void handle_put(int connfd, char *filename, int filesize);
 
 #endif

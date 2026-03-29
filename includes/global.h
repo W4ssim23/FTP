@@ -24,13 +24,13 @@ typedef enum
 {
     GET = 1,
     PUT = 2,
-    LS  = 3,
-    CD  = 4,
+    LS = 3,
+    CD = 4,
     PWD = 5,
     QUIT = 6,
     RECONNECT = 7,
     MKDIR = 8,
-    RM    = 9
+    RM = 9
 } typereq_t;
 
 typedef enum
@@ -39,28 +39,29 @@ typedef enum
     ERROR = 501
 } status_t;
 
-typedef enum {
+typedef enum
+{
     STAND_ALONE = 0,
     LOAD_BALANCER = 1,
 } cnx_t;
 
-
-typedef struct {
-    cnx_t mode;  
-    int   port;  
+typedef struct
+{
+    cnx_t mode;
+    int port;
 } reconnect_resp_t;
 
-
-typedef struct {
+typedef struct
+{
     char *host;
-    int   lb_port;
-    int   port;
+    int lb_port;
+    int port;
 } conn_ctx_t;
 
 typedef struct request_t
 {
     typereq_t type;
-    int offset;
+    int offset; // i think i have to change the name to : value , more generic
     char filename[MAX_NAME_LEN];
 } request_t;
 
