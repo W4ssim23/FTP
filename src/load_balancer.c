@@ -39,11 +39,14 @@ int main(int argc, char **argv) {
 
     int clientfd, serverTurn = 0;
     while (1) {
+        clientfd = Accept(listenfd, NULL, NULL);
+
+        int server_type = htonl(LOAD_BALANCER);
+        Rio_writen(clientfd, &server_type, sizeof(int));
         if (server_died) { // i might change this later , because if a server got down while the loader is waiting for a client , it wont get replaced at the mement
             server_died = 0;
             reap_and_respawn_lb(listenfd, server_pids);
         }
-        clientfd = Accept(listenfd, NULL, NULL);
         int network_port = htonl(SRV_PORT + serverTurn); // in that case , sending this port to the client will fail if it was next + down 
         Rio_writen(clientfd, &network_port, sizeof(int)); // I LL FIX IT LATER , WHEN I COMPLETE THE MAJOR PARTS
         serverTurn = (serverTurn + 1) % MAX_SERVERS;

@@ -21,9 +21,9 @@ int main(int argc, char **argv)
 
 
     host = argv[1];
-    port = get_port(host,atoi(argv[2]));
+    port = atoi(argv[2]);
 
-    clientfd = Open_clientfd(host, port);
+    clientfd = get_worker(host, &port);
 
     printf("client connected to the FTP server %s on port %d\n",host,port);
     printf("ftp> ");

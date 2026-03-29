@@ -102,6 +102,7 @@ void handle_client(int connfd)
     {
         if (Rio_readn(connfd, &req, sizeof(request_t)) <= 0)
         {
+            // printf("Client disconnected\n");
             break;
         }
 

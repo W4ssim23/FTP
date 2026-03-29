@@ -20,7 +20,6 @@
 #define SRV_PORT 38400
 #endif
 
-
 typedef enum
 {
     GET = 1,
@@ -36,6 +35,11 @@ typedef enum
     OK = 200,
     ERROR = 501
 } status_t;
+
+typedef enum {
+    STAND_ALONE = 0,
+    LOAD_BALANCER = 1,
+}cnx_t;
 
 typedef struct request_t
 {

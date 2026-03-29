@@ -149,7 +149,8 @@ void exec_command(int clientfd, request_t *req)
             ssize_t n = Rio_readn(clientfd, buf, to_read);
             if (n <= 0)
             {
-                printf("\nConnection dropped during download.\n");
+                printf("\nConnection dropped ...\n");
+                printf("Trying to reconnect ...\n");
                 // the server side problem fix function here, else break
                 break;
             }
@@ -179,10 +180,34 @@ void exec_command(int clientfd, request_t *req)
     }
 }
 
-int get_port(char *host, int port) {
-    int clientfd = Open_clientfd(host, port);
-    int server_port_net;
-    Rio_readn(clientfd, &server_port_net, sizeof(int));
-    Close(clientfd);
-    return ntohl(server_port_net);
+
+//this function might look weird , but the reason is that it implements 
+// a protocol that allows backward compatibility , so the client now can 
+// connect to either a load balancer -> get worker from a slave
+// or directly to a server -> get a worker
+// worker by default will send the enum : STAND_ALONE
+// load balancer will send the enum : LOAD_BALANCER
+// if the client gets the LOAD_BALANCER , it will ask for a worker and ignore its STAND_ALONE
+// if the client gets the STAND_ALONE , it will use it directly
+// hhhh :D
+int get_worker(char *host, int *port) {
+    int clientfd = Open_clientfd(host, *port);
+    
+    int server_type_net;
+    Rio_readn(clientfd, &server_type_net, sizeof(int));
+    int server_type = ntohl(server_type_net);
+
+    if (server_type == LOAD_BALANCER) {
+        int new_port_net;
+        Rio_readn(clientfd, &new_port_net, sizeof(int));
+        Close(clientfd);
+        
+        *port = ntohl(new_port_net);
+        clientfd = Open_clientfd(host, *port);
+        
+        int dummy_type;
+        Rio_readn(clientfd, &dummy_type, sizeof(int)); // Read STAND_ALONE and discard
+    }
+    
+    return clientfd;
 }

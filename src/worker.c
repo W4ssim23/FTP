@@ -26,6 +26,9 @@ void worker_loop(int listenfd)
                     client_hostname, MAX_NAME_LEN,
                     0, 0, 0);
 
+        int server_type = htonl(STAND_ALONE);
+        Rio_writen(connfd, &server_type, sizeof(int));
+
         Inet_ntop(AF_INET, &clientaddr.sin_addr,
                   client_ip_string, INET_ADDRSTRLEN);
 
