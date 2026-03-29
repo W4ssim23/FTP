@@ -24,11 +24,13 @@ typedef enum
 {
     GET = 1,
     PUT = 2,
-    LS = 3,
-    CD = 4,
+    LS  = 3,
+    CD  = 4,
     PWD = 5,
     QUIT = 6,
-    RECONNECT = 7
+    RECONNECT = 7,
+    MKDIR = 8,
+    RM    = 9
 } typereq_t;
 
 typedef enum

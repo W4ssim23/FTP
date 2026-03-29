@@ -4,6 +4,56 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 
+
+
+void handle_client(int connfd)
+{
+    request_t req;
+
+    while (1)
+    {
+        if (Rio_readn(connfd, &req, sizeof(request_t)) <= 0)
+        {
+            // printf("Client disconnected\n");
+            break;
+        }
+
+        typereq_t type = (typereq_t)ntohl((uint32_t)req.type);
+        int offset = (int)ntohl((uint32_t)req.offset);
+        char *filename = req.filename;
+
+        if (type == QUIT)
+        {
+            break;
+        }
+
+        switch (type)
+        {
+        case GET:
+            handle_get(connfd, filename, offset);
+            break;
+        case LS:
+            handle_ls(connfd);
+            break;
+        case RM:
+            handle_rm(connfd, filename);
+            break;
+        default:
+        {
+            response_t resp;
+            memset(&resp, 0, sizeof(response_t));
+            resp.status = (status_t)htonl((uint32_t)ERROR);
+            resp.size = (int)htonl(0);
+            strncpy(resp.message, "Command not supported by server", MAX_NAME_LEN - 1);
+            Rio_writen(connfd, &resp, sizeof(response_t));
+            break;
+        }
+        }
+    }
+}
+
+
+
 void handle_get(int connfd, char *filename, int offset)
 {
     response_t resp;
@@ -94,42 +144,177 @@ void handle_get(int connfd, char *filename, int offset)
     close(fd);
 }
 
-void handle_client(int connfd)
+
+
+
+
+extern char **environ;
+
+void handle_ls(int connfd)
 {
-    request_t req;
+    response_t resp;
+    memset(&resp, 0, sizeof(response_t));
 
-    while (1)
+    system("mkdir -p results/server");
+
+    int pipefd[2];
+    if (pipe(pipefd) < 0)
     {
-        if (Rio_readn(connfd, &req, sizeof(request_t)) <= 0)
-        {
-            // printf("Client disconnected\n");
-            break;
-        }
-
-        typereq_t type = (typereq_t)ntohl((uint32_t)req.type);
-        int offset = (int)ntohl((uint32_t)req.offset);
-        char *filename = req.filename;
-
-        if (type == QUIT)
-        {
-            break;
-        }
-
-        switch (type)
-        {
-        case GET:
-            handle_get(connfd, filename, offset);
-            break;
-        default:
-        {
-            response_t resp;
-            memset(&resp, 0, sizeof(response_t));
-            resp.status = (status_t)htonl((uint32_t)ERROR);
-            resp.size = (int)htonl(0);
-            strncpy(resp.message, "Command not supported by server", MAX_NAME_LEN - 1);
-            Rio_writen(connfd, &resp, sizeof(response_t));
-            break;
-        }
-        }
+        resp.status = (status_t)htonl((uint32_t)ERROR);
+        resp.size = htonl(0);
+        strncpy(resp.message, "pipe failed", MAX_NAME_LEN - 1);
+        Rio_writen(connfd, &resp, sizeof(resp));
+        return;
     }
+
+    pid_t pid = fork();
+    if (pid < 0)
+    {
+        close(pipefd[0]);
+        close(pipefd[1]);
+
+        resp.status = (status_t)htonl((uint32_t)ERROR);
+        resp.size = htonl(0);
+        strncpy(resp.message, "fork failed", MAX_NAME_LEN - 1);
+        Rio_writen(connfd, &resp, sizeof(resp));
+        return;
+    }
+
+    if (pid == 0)
+    {
+        close(pipefd[0]);
+
+        if (dup2(pipefd[1], 1) < 0)
+            exit(1);
+
+        if (dup2(pipefd[1], 2) < 0)
+            exit(1);
+
+        close(pipefd[1]);
+
+        char *argv[] = {"ls", "./results/server", NULL};
+        execve("/bin/ls", argv, environ);
+
+        exit(1);
+    }
+
+    close(pipefd[1]);
+
+    size_t capacity = 4096;
+    size_t total = 0;
+    char *listing = malloc(capacity);
+    if (listing == NULL)
+    {
+        close(pipefd[0]);
+        waitpid(pid, NULL, 0);
+
+        resp.status = (status_t)htonl((uint32_t)ERROR);
+        resp.size = htonl(0);
+        strncpy(resp.message, "malloc failed", MAX_NAME_LEN - 1);
+        Rio_writen(connfd, &resp, sizeof(resp));
+        return;
+    }
+
+    char buf[MAXLINE];
+    ssize_t n;
+
+    while ((n = read(pipefd[0], buf, sizeof(buf))) > 0)
+    {
+        if (total + n > capacity)
+        {
+            while (total + n > capacity)
+                capacity *= 2;
+
+            char *tmp = realloc(listing, capacity);
+            if (tmp == NULL)
+            {
+                free(listing);
+                close(pipefd[0]);
+                waitpid(pid, NULL, 0);
+
+                resp.status = (status_t)htonl((uint32_t)ERROR);
+                resp.size = htonl(0);
+                strncpy(resp.message, "realloc() failed", MAX_NAME_LEN - 1);
+                Rio_writen(connfd, &resp, sizeof(resp));
+                return;
+            }
+            listing = tmp;
+        }
+
+        memcpy(listing + total, buf, n);
+        total += n;
+    }
+
+    close(pipefd[0]);
+    waitpid(pid, NULL, 0);
+
+    resp.status = (status_t)htonl((uint32_t)OK);
+    resp.size = (int)htonl((uint32_t)total);
+    strncpy(resp.message, "OK", MAX_NAME_LEN - 1);
+
+    Rio_writen(connfd, &resp, sizeof(resp));
+
+    if (total > 0)
+        Rio_writen(connfd, listing, total);
+
+    free(listing);
+}
+
+void handle_rm(int connfd, char *path)
+{
+    response_t resp;
+    memset(&resp, 0, sizeof(response_t));
+
+    if (path == NULL || path[0] == '\0')
+    {
+        resp.status = (status_t)htonl((uint32_t)ERROR);
+        resp.size = htonl(0);
+        strncpy(resp.message, "Usage: rm <path>", MAX_NAME_LEN - 1);
+        Rio_writen(connfd, &resp, sizeof(resp));
+        return;
+    }
+
+    if (strstr(path, "..") != NULL || path[0] == '/')
+    {
+        resp.status = (status_t)htonl((uint32_t)ERROR);
+        resp.size = htonl(0);
+        strncpy(resp.message, "Invalid path", MAX_NAME_LEN - 1);
+        Rio_writen(connfd, &resp, sizeof(resp));
+        return;
+    }
+
+    system("mkdir -p results/server");
+
+    char fullpath[MAX_PATH_LEN];
+    snprintf(fullpath, sizeof(fullpath), "results/server/%s", path);
+
+    struct stat st;
+    if (stat(fullpath, &st) < 0)
+    {
+        resp.status = (status_t)htonl((uint32_t)ERROR);
+        resp.size = htonl(0);
+        strncpy(resp.message, "Not found", MAX_NAME_LEN - 1);
+        Rio_writen(connfd, &resp, sizeof(resp));
+        return;
+    }
+
+    int rc;
+    if (S_ISDIR(st.st_mode))
+        rc = rmdir(fullpath);
+    else
+        rc = unlink(fullpath);
+
+    if (rc < 0)
+    {
+        resp.status = (status_t)htonl((uint32_t)ERROR);
+        resp.size = htonl(0);
+        strncpy(resp.message, "Remove failed", MAX_NAME_LEN - 1);
+        Rio_writen(connfd, &resp, sizeof(resp));
+        return;
+    }
+
+    resp.status = (status_t)htonl((uint32_t)OK);
+    resp.size = htonl(0);
+    strncpy(resp.message, "Removed successfully", MAX_NAME_LEN - 1);
+    Rio_writen(connfd, &resp, sizeof(resp));
 }
