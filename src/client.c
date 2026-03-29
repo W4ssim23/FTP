@@ -75,14 +75,14 @@ static void get_offset(char *temp_path, request_t *req)
     }
 }
 
-void exec_command(int clientfd, request_t *req)
+void exec_command(int *clientfd, request_t *req, conn_ctx_t *ctx)
 {
     char temp_path[MAX_PATH_LEN];
     response_t resp;
 
     if (req->type == QUIT)
     {
-        Close(clientfd);
+        Close(*clientfd);
         exit(0);
     }
 
@@ -92,9 +92,9 @@ void exec_command(int clientfd, request_t *req)
         get_offset(temp_path, req);
     }
 
-    send_req(clientfd, req);
+    send_req(*clientfd, req);
 
-    if (receive_res(clientfd, &resp) < 0)
+    if (receive_res(*clientfd, &resp) < 0)
         return;
 
     status_t status = (status_t)ntohl((uint32_t)resp.status);
@@ -146,13 +146,29 @@ void exec_command(int clientfd, request_t *req)
             if (to_read > MAXLINE)
                 to_read = MAXLINE;
 
-            ssize_t n = Rio_readn(clientfd, buf, to_read);
+            ssize_t n = Rio_readn(*clientfd, buf, to_read);
             if (n <= 0)
             {
                 printf("\nConnection dropped ...\n");
-                printf("Trying to reconnect ...\n");
-                // the server side problem fix function here, else break
-                break;
+                fclose(fp);
+
+                if (ctx != NULL) {
+                    Close(*clientfd);
+                    printf("Trying to reconnect via %s:%d ...\n", ctx->host, ctx->port);
+
+                    // update offset to what wehave received so far
+                    req->offset += (int)bytes_received;
+                    *clientfd = get_worker(ctx);
+                    if (*clientfd < 0) {
+                        printf("Reconnect failed. Download interrupted.\n");
+                        printf("download interrupted at %d bytes.\n", req->offset);
+                        exit(0);
+                    }
+
+                    printf("Reconnected. Resuming download from offset %d ...\n", req->offset);
+                    exec_command(clientfd, req, ctx);
+                }
+                return;
             }
 
             fwrite(buf, 1, n, fp);
@@ -181,33 +197,37 @@ void exec_command(int clientfd, request_t *req)
 }
 
 
-//this function might look weird , but the reason is that it implements 
-// a protocol that allows backward compatibility , so the client now can 
-// connect to either a load balancer -> get worker from a slave
-// or directly to a server -> get a worker
-// worker by default will send the enum : STAND_ALONE
-// load balancer will send the enum : LOAD_BALANCER
-// if the client gets the LOAD_BALANCER , it will ask for a worker and ignore its STAND_ALONE
-// if the client gets the STAND_ALONE , it will use it directly
-// hhhh :D
-int get_worker(char *host, int *port) {
-    int clientfd = Open_clientfd(host, *port);
-    
-    int server_type_net;
-    Rio_readn(clientfd, &server_type_net, sizeof(int));
-    int server_type = ntohl(server_type_net);
+// get_worker: sends a RECONNECT handshake to whoever is listening at ctx->host:ctx->lb_port
+// (either a load balancer or a standalone server — both speak the same protocol now).
+// - LB replies LOAD_BALANCER + new_port  -> we connect to the new port and handshake again
+// - server replies STAND_ALONE + 0       -> we are already connected to the right worker
+// updates ctx->port to the final worker port and returns the open fd to the worker.
+int get_worker(conn_ctx_t *ctx) {
+    int clientfd = Open_clientfd(ctx->host, ctx->lb_port);
+    if (clientfd < 0) return -1;
 
-    if (server_type == LOAD_BALANCER) {
-        int new_port_net;
-        Rio_readn(clientfd, &new_port_net, sizeof(int));
+    // send RECONNECT request
+    int req_net = htonl(RECONNECT);
+    Rio_writen(clientfd, &req_net, sizeof(int));
+
+
+    reconnect_resp_t resp;
+    Rio_readn(clientfd, &resp, sizeof(reconnect_resp_t));
+    cnx_t mode = (cnx_t)ntohl((uint32_t)resp.mode);
+
+    if (mode == LOAD_BALANCER) {
+        int new_port = ntohl(resp.port);
         Close(clientfd);
-        
-        *port = ntohl(new_port_net);
-        clientfd = Open_clientfd(host, *port);
-        
-        int dummy_type;
-        Rio_readn(clientfd, &dummy_type, sizeof(int)); // Read STAND_ALONE and discard
+        ctx->port = new_port;
+
+        clientfd = Open_clientfd(ctx->host, ctx->port);
+        if (clientfd < 0) return -1;
+
+        // send RECONNECT handshake to the worker and ignore it
+        Rio_writen(clientfd, &req_net, sizeof(int));
+        reconnect_resp_t dummy;
+        Rio_readn(clientfd, &dummy, sizeof(reconnect_resp_t));
     }
-    
+
     return clientfd;
 }

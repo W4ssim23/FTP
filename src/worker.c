@@ -26,8 +26,18 @@ void worker_loop(int listenfd)
                     client_hostname, MAX_NAME_LEN,
                     0, 0, 0);
 
-        int server_type = htonl(STAND_ALONE);
-        Rio_writen(connfd, &server_type, sizeof(int));
+
+        int req_net; // we get the clients handshake
+        if (Rio_readn(connfd, &req_net, sizeof(int)) <= 0) {
+            Close(connfd);
+            continue;
+        }
+
+        // respond with stand alone + 0 as port so he knows its the same
+        reconnect_resp_t resp;
+        resp.mode = htonl(STAND_ALONE);
+        resp.port = htonl(0); 
+        Rio_writen(connfd, &resp, sizeof(reconnect_resp_t));
 
         Inet_ntop(AF_INET, &clientaddr.sin_addr,
                   client_ip_string, INET_ADDRSTRLEN);

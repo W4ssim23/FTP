@@ -9,7 +9,7 @@
 
 int main(int argc, char **argv)
 {
-    int clientfd, port;
+    int clientfd;
     char *host, buf[MAXLINE];
     rio_t rio;
 
@@ -21,11 +21,15 @@ int main(int argc, char **argv)
 
 
     host = argv[1];
-    port = atoi(argv[2]);
 
-    clientfd = get_worker(host, &port);
+    conn_ctx_t ctx;
+    ctx.host = host;
+    ctx.lb_port = atoi(argv[2]);
+    ctx.port = ctx.lb_port;
 
-    printf("client connected to the FTP server %s on port %d\n",host,port);
+    clientfd = get_worker(&ctx);
+
+    printf("client connected to the FTP server %s on port %d\n", host, ctx.port);
     printf("ftp> ");
 
     Rio_readinitb(&rio, clientfd);
@@ -34,7 +38,7 @@ int main(int argc, char **argv)
     {
         request_t req;
         if (parse_command(buf, &req) == 0) {
-            exec_command(clientfd, &req);
+            exec_command(&clientfd, &req, &ctx);
         }
 
         printf("ftp> ");

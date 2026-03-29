@@ -27,7 +27,8 @@ typedef enum
     LS = 3,
     CD = 4,
     PWD = 5,
-    QUIT = 6
+    QUIT = 6,
+    RECONNECT = 7
 } typereq_t;
 
 typedef enum
@@ -39,7 +40,20 @@ typedef enum
 typedef enum {
     STAND_ALONE = 0,
     LOAD_BALANCER = 1,
-}cnx_t;
+} cnx_t;
+
+
+typedef struct {
+    cnx_t mode;  
+    int   port;  
+} reconnect_resp_t;
+
+
+typedef struct {
+    char *host;
+    int   lb_port;
+    int   port;
+} conn_ctx_t;
 
 typedef struct request_t
 {
