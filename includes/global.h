@@ -56,6 +56,8 @@ typedef struct
     char *host;
     int lb_port;
     int port;
+    char username[MAX_NAME_LEN];
+    char password[MAX_NAME_LEN];
 } conn_ctx_t;
 
 typedef struct request_t
@@ -71,5 +73,17 @@ typedef struct response_t
     int size;
     char message[MAX_NAME_LEN];
 } response_t;
+
+typedef struct
+{
+    char username[MAX_NAME_LEN];
+    char password[MAX_NAME_LEN];
+} auth_req_t;
+
+typedef struct
+{
+    status_t status;
+    char message[MAX_NAME_LEN];
+} auth_resp_t;
 
 #endif

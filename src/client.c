@@ -227,6 +227,53 @@ int get_worker(conn_ctx_t *ctx)
     return clientfd;
 }
 
+int get_authenticated(int clientfd, conn_ctx_t *ctx)
+{
+    auth_req_t req;
+    memset(&req, 0, sizeof(auth_req_t));
+
+    if (ctx->username[0] == '\0')
+    {
+        printf("\033[35mUsername: \033[0m");
+        fflush(stdout);
+        if (fgets(req.username, MAX_NAME_LEN, stdin) == NULL)
+            return -1;
+        req.username[strcspn(req.username, "\n")] = 0;
+
+        printf("\033[35mPassword: \033[0m");
+        fflush(stdout);
+        if (fgets(req.password, MAX_NAME_LEN, stdin) == NULL)
+            return -1;
+        req.password[strcspn(req.password, "\n")] = 0;
+
+        strncpy(ctx->username, req.username, MAX_NAME_LEN);
+        strncpy(ctx->password, req.password, MAX_NAME_LEN);
+    }
+    else
+    {
+        strncpy(req.username, ctx->username, MAX_NAME_LEN);
+        strncpy(req.password, ctx->password, MAX_NAME_LEN);
+    }
+
+    Rio_writen(clientfd, &req, sizeof(auth_req_t));
+
+    auth_resp_t resp;
+    if (rio_readn(clientfd, &resp, sizeof(auth_resp_t)) <= 0)
+        return -1;
+
+    status_t c_status = (status_t)ntohl((uint32_t)resp.status);
+    if (c_status == OK)
+    {
+        printf("\033[32mAuthenticated successfully.\033[0m\n");
+        return 0;
+    }
+    else
+    {
+        printf("\033[31mAuthentication failed: %s\033[0m\n", resp.message);
+        return -1;
+    }
+}
+
 static int prepare_get_request(request_t *req, char *temp_path)
 {
     system("mkdir -p results/client");
@@ -302,7 +349,7 @@ static void handle_get_response(int *clientfd, request_t *req, response_t *resp,
                 req->offset += bytes_received;
                 *clientfd = get_worker(ctx);
 
-                if (*clientfd < 0)
+                if (*clientfd < 0 || get_authenticated(*clientfd, ctx) < 0)
                 {
                     printf("\033[31mReconnect failed. Download interrupted.\033[0m\n");
                     printf("\033[35mDownload interrupted at %d bytes.\033[0m\n", req->offset);
