@@ -1,8 +1,9 @@
 #include "csapp.h"
-#include "server_handler.h"
+#include "server_cmds.h"
 #include "global.h"
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <sys/file.h>
 
 static int receive_req(int connfd, request_t *req)
 {
@@ -81,6 +82,13 @@ void handle_get(int connfd, char *filename, int offset)
     if (fd < 0)
     {
         send_resp(connfd, ERROR, 0, "File not found or access denied");
+        return;
+    }
+
+    if (flock(fd, LOCK_SH) < 0)
+    {
+        close(fd);
+        send_resp(connfd, ERROR, 0, "File lock error");
         return;
     }
 
@@ -240,18 +248,28 @@ void handle_rm(int connfd, char *path)
         return;
     }
 
-    int rc;
-    if (S_ISDIR(st.st_mode))
-        rc = rmdir(fullpath);
-    else
-        rc = unlink(fullpath);
-
-    if (rc < 0)
+    int fd = open(fullpath, O_RDONLY);
+    if (fd < 0)
     {
+        send_resp(connfd, ERROR, 0, "Not found or access denied");
+        return;
+    }
+
+    if (flock(fd, LOCK_EX) < 0)
+    {
+        close(fd);
+        send_resp(connfd, ERROR, 0, "File lock error");
+        return;
+    }
+
+    if (unlink(fullpath) < 0)
+    {
+        close(fd);
         send_resp(connfd, ERROR, 0, "Remove failed");
         return;
     }
 
+    close(fd);
     send_resp(connfd, OK, 0, "Removed successfully");
 }
 
@@ -284,6 +302,13 @@ void handle_put(int connfd, char *filename, int filesize)
     if (fd < 0)
     {
         send_resp(connfd, ERROR, 0, "Couldnt creat file");
+        return;
+    }
+
+    if (flock(fd, LOCK_EX) < 0)
+    {
+        close(fd);
+        send_resp(connfd, ERROR, 0, "File lock error");
         return;
     }
 

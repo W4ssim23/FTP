@@ -1,35 +1,55 @@
+
+
+// initial core was taking from the echo tp then got modified
+
 #include "csapp.h"
+#include "server_cmds.h"
 #include "global.h"
-#include "server.h"
 #include "worker.h"
+#include "server_pool.h"
 
-void sigchld_handler(int sig)
+pid_t pool_pids[MAX_CLIENTS];
+
+// a signal to know that the a worker died
+volatile sig_atomic_t child_died = 0;
+
+int main(int argc, char **argv)
 {
-    (void)sig;
-    child_died = 1;
-}
+    int listenfd;
 
-void reap_and_respawn(int listenfd, pid_t *pool_pids)
-{
-    int status;
-    pid_t pid;
-
-    while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
-        for (int i = 0; i < MAX_CLIENTS; i++) {
-            if (pool_pids[i] == pid) {
-                printf("worker %d terminated, respawning a new one\n", pid);
-
-                pid_t new_pid = Fork();
-
-                if (new_pid == 0) {
-                    worker_loop(listenfd);
-                    exit(0);
-                }
-
-                pool_pids[i] = new_pid;
-                break;
-            }
-        }
+    int port = SRV_PORT;
+    if (argc >= 2)
+    {
+        port = atoi(argv[1]);
     }
+    listenfd = Open_listenfd(port);
+
+    Signal(SIGCHLD, sigchld_handler);
+
+    // pool
+    for (int i = 0; i < MAX_CLIENTS; i++)
+    {
+        pid_t pid = Fork();
+
+        if (pid == 0)
+        {
+            worker_loop(listenfd);
+            exit(0);
+        }
+
+        pool_pids[i] = pid;
+    }
+
+    while (1)
+    { // might have a race condition but will be treated later
+        if (child_died)
+        {
+            child_died = 0;
+            reap_and_respawn(listenfd, pool_pids);
+        }
+        pause();
+    }
+
+    Close(listenfd);
+    return 0;
 }
-
